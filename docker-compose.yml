@@ -1,0 +1,17 @@
+services:
+  lease-api:
+    build: .
+    image: ipv6-lease-api:latest
+    container_name: ipv6-lease-api
+    ports:
+      - "8000:8000"
+    environment:
+      # Lease lifetime in seconds; change and recreate the container to tune.
+      LEASE_TTL_SECONDS: "86400"
+      DB_PATH: /data/leases.db
+    volumes:
+      - lease-data:/data
+    restart: unless-stopped
+
+volumes:
+  lease-data:

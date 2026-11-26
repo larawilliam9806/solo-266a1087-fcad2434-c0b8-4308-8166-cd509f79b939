@@ -52,3 +52,30 @@ def find_free_subnet(
 def network_in_pool(network: IPv6Network, pool_blocks: list[IPv6Network]) -> bool:
     """True if ``network`` is fully contained in one of the pool blocks."""
     return any(network.subnet_of(block) for block in pool_blocks)
+
+
+def subtract_subnet(
+    holder: IPv6Network, returned: IPv6Network
+) -> list[IPv6Network]:
+    """Return the parts of ``holder`` left after removing ``returned``.
+
+    ``returned`` must be a strict subnet of ``holder`` (a proper sub-prefix,
+    never the holder itself).  The remainder is the chain of sibling
+    sub-prefixes at each prefix step between the two prefix lengths; it is
+    returned in address order and never empty, because a strict subnet always
+    leaves at least one address behind.
+    """
+    if not returned.subnet_of(holder) or returned.prefixlen == holder.prefixlen:
+        raise ValueError(
+            f"{returned} is not a strict subnet of {holder}; nothing would remain"
+        )
+    remainder: list[IPv6Network] = []
+    current = returned
+    while current.prefixlen > holder.prefixlen:
+        supernet = current.supernet()
+        for sibling in supernet.subnets():
+            if sibling != current:
+                remainder.append(sibling)
+        current = supernet
+    remainder.sort(key=lambda n: int(n.network_address))
+    return remainder

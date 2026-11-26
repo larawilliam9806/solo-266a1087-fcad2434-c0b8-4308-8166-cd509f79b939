@@ -21,8 +21,19 @@ class LeaseRequest(BaseModel):
     prefix_len: int | None = Field(default=None, ge=0, le=128)
 
 
+class ReturnRequest(BaseModel):
+    site_id: str = Field(..., min_length=1, max_length=128)
+    lease_id: int = Field(..., ge=1)
+    # The strict sub-prefix handed back to the pool.
+    cidr: str = Field(..., min_length=1)
+
+
 class LeaseView(BaseModel):
+    lease_id: int
+    # The segment originally handed out at allocation time, kept for
+    # reference. The addresses the lease still actually holds are ``cidrs``.
     cidr: str
+    cidrs: list[str]
     prefix_len: int
     pool_id: int
     expires_at: str

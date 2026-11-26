@@ -6,15 +6,19 @@ Two tables back the service:
   old versions are retained so a lease can remember the pool it belongs to.
 * ``leases`` -- one row per allocated subnet.  A station can have several
   unexpired rows at the same time (the current segment plus legacy segments
-  that are still inside some pool and have not expired).
+  that are still inside some pool and have not expired).  ``cidr`` keeps the
+  originally allocated segment for reference.
+* ``lease_ranges`` -- the CIDRs a lease still *holds*.  A return splits a
+  held range into its remainder, so one lease may own several rows; returned
+  prefixes disappear from this table and become allocatable again.  The table
+  is the source of truth for occupancy and in-place renewal checks.
 
 Concurrency
 -----------
 Every mutating request runs inside ``BEGIN IMMEDIATE`` and holds a
-``site_locks`` row for the duration of the transaction.  Two concurrent
-renewals for the same site are therefore serialized by SQLite itself: the
-second one re-reads the lease written by the first and only renews it in
-place instead of allocating a second new segment.
+``site_locks`` row for the duration of the transaction.  SQLite serializes
+all writers process-wide, so returns, acquisitions and renewals can never
+interleave: an address can belong to at most one valid lease at a time.
 """
 from __future__ import annotations
 
@@ -52,6 +56,13 @@ CREATE INDEX IF NOT EXISTS idx_leases_site     ON leases(site_id);
 CREATE INDEX IF NOT EXISTS idx_leases_expires  ON leases(expires_at);
 CREATE INDEX IF NOT EXISTS idx_leases_pool     ON leases(pool_id);
 
+CREATE TABLE IF NOT EXISTS lease_ranges (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    lease_id INTEGER NOT NULL REFERENCES leases(id),
+    cidr     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ranges_lease ON lease_ranges(lease_id);
+
 CREATE TABLE IF NOT EXISTS site_locks (
     site_id TEXT PRIMARY KEY
 );
@@ -78,6 +89,18 @@ def init_db() -> None:
     conn = connect()
     try:
         conn.executescript(SCHEMA)
+        # Backfill leases created before the return feature existed: they
+        # still hold their entire original segment.
+        missing = conn.execute(
+            "SELECT l.id, l.cidr FROM leases l "
+            "WHERE NOT EXISTS (SELECT 1 FROM lease_ranges r WHERE r.lease_id = l.id)"
+        ).fetchall()
+        if missing:
+            conn.executemany(
+                "INSERT INTO lease_ranges(lease_id, cidr) VALUES(?,?)",
+                [(row["id"], row["cidr"]) for row in missing],
+            )
+            conn.commit()
     finally:
         conn.close()
 
